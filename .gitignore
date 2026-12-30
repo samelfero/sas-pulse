@@ -1,0 +1,14 @@
+*.exe
+*.lnk
+*.obj
+*.res
+*.pdb
+*.ilk
+*.old
+*.exe.*
+target/
+.vs/
+medidas.txt
+Thumbs.db
+Desktop.ini
+.env*
