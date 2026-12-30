@@ -1,0 +1,23 @@
+[package]
+name = "sas-pulse"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+windows-sys = { version = "=0.61.2", features = [
+"Win32_Foundation","Win32_Graphics_Gdi","Win32_UI_WindowsAndMessaging",
+"Win32_NetworkManagement_IpHelper","Win32_NetworkManagement_Ndis",
+"Win32_System_Threading","Win32_System_SystemInformation","Win32_System_LibraryLoader",
+"Win32_System_WindowsProgramming","Win32_System_IO","Win32_System_Ioctl",
+"Win32_System_Power","Win32_Security","Win32_Storage_FileSystem","Wdk_Graphics_Direct3D"] }
+
+[profile.release]
+opt-level = "z"
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+panic = "abort"
+

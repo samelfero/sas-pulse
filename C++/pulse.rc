@@ -1,0 +1,40 @@
+101 ICON "pulse.ico"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "041604B0"
+  BEGIN
+   VALUE "FileDescription", "Sa's Pulse\0"
+   VALUE "ProductName", "Sa's Pulse\0"
+   VALUE "ProductVersion", "1.0.0\0"
+   VALUE "FileVersion", "1.0.0\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x0416, 1200
+ END
+END
+
+#pragma code_page(65001)
+102 MENU
+BEGIN
+ POPUP "Sa's Pulse"
+ BEGIN
+  POPUP "&Janela"
+  BEGIN
+   MENUITEM "&Restaurar", 61728
+   MENUITEM "&Mover", 61456
+   MENUITEM "Redi&mensionar", 61440
+   MENUITEM "Ma&ximizar", 61488
+  END
+  MENUITEM "Mi&nimizar", 61472
+  MENUITEM SEPARATOR
+  MENUITEM "&Fechar\tAlt+F4", 61536
+ END
+END
