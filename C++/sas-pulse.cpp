@@ -16,7 +16,7 @@ struct Row {
  wchar_t title[64],sub[260],val[100];
  COLORREF color;
  double a[58],b[58];
- HANDLE disk;
+ HANDLE disk;DWORD diskId;
  U prev,time;
  NET_LUID net;
  LUID gpu;
@@ -41,7 +41,7 @@ void detect(){
   wchar_t name[50];swprintf_s(name,L"Disco %u (",id.DeviceNumber);
   int j=2;while(j<countRows&&wcsncmp(rows[j].title,name,wcslen(name)))j++;
   if(j<countRows){auto&s=rows[j].title;swprintf_s(name,L" %c:)",root[0]);s[wcslen(s)-1]=0;wcscat_s(s,name);CloseHandle(h);continue;}
-  Row&r=add(name,RGB(152,204,47));swprintf_s(name,L"%c:)",root[0]);wcscat_s(r.title,name);r.disk=h;
+  Row&r=add(name,RGB(152,204,47));swprintf_s(name,L"%c:)",root[0]);wcscat_s(r.title,name);r.disk=h;r.diskId=id.DeviceNumber;
   STORAGE_PROPERTY_QUERY q{};alignas(8) BYTE buf[1024]{};
   DeviceIoControl(h,IOCTL_STORAGE_QUERY_PROPERTY,&q,sizeof q,buf,sizeof buf,&n,nullptr);
   auto bus=((STORAGE_DEVICE_DESCRIPTOR*)buf)->BusType;
@@ -125,7 +125,15 @@ int W,H,th,sh,side;
 HFONT big,detailFont;
 HBITMAP bmp;
 HDC dc;
-bool test;
+bool test,thermal;
+int zones;
+extern "C" int zone_refresh();
+extern "C" int chart_side(int,int,int,int);
+extern "C" void draw_reading(HDC,int,int,int,int,const wchar_t*,int,const wchar_t*);
+extern "C" void draw_zones(HDC,int,int,int,int,HFONT);
+extern "C" void thermal_map(unsigned,int,DWORD,LUID);
+extern "C" void thermal_run(int);
+extern "C" int thermal_value(unsigned);
 void label(int x,int y,int h,wchar_t*s,HFONT f){
  SelectObject(dc,f);RECT rc{x,y,W-5,y+h};
  DrawText(dc,s,-1,&rc,DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS|DT_VCENTER);
@@ -157,8 +165,14 @@ void paint(){
   int lh=max(1,min(sh,(end-y-th)/2));int top=y+max(0,(end-y-th-lh*(*r.sub?2:1))/2);
   label(x,top,th,r.title,big);top+=th;
   if(*r.sub){label(x,top,lh,r.sub,detailFont);top+=lh;}
-  label(x,top,lh,r.val,detailFont);
+  int degrees=thermal?thermal_value(i):0;
+  if(degrees){
+   wchar_t value[16];swprintf_s(value,L"%d°C",degrees);
+   SelectObject(dc,detailFont);
+   draw_reading(dc,x,top,W-5,lh,r.val,lstrlenW(r.val),value);
+  }else label(x,top,lh,r.val,detailFont);
  }
+ if(thermal)draw_zones(dc,5+countRows*(side+side/10),W,H,side,detailFont);
 }
 void resize(HWND w){
  RECT rc;GetClientRect(w,&rc);if(!rc.right||!rc.bottom)return;
@@ -168,7 +182,7 @@ void resize(HWND w){
  SelectObject(dc,bmp);SelectObject(dc,GetStockObject(DC_BRUSH));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,0xffffff);
  SetDCBrushColor(dc,0x191919);FillRect(dc,&rc,(HBRUSH)GetStockObject(DC_BRUSH));
  auto font=[](int size){return CreateFont(-size,0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
- side=min((W-10)/4,(H-10)*10/(11*countRows-1));int unit=max(1,(side+2)/5);
+ zones=zone_refresh();side=chart_side(W,H,countRows,zones);int unit=max(1,(side+2)/5);
  big=font((side*4+7)/15);detailFont=font(unit);
  TEXTMETRIC tm;SelectObject(dc,big);GetTextMetrics(dc,&tm);th=tm.tmHeight;
  SelectObject(dc,detailFont);GetTextMetrics(dc,&tm);sh=tm.tmHeight;
@@ -181,9 +195,9 @@ void resize(HWND w){
 }
 LRESULT CALLBACK window(HWND w,UINT m,WPARAM a,LPARAM b){
  switch(m){
- case WM_SIZE:if(a==SIZE_MINIMIZED)KillTimer(w,1);else{resize(w);SetTimer(w,1,1000,nullptr);}return 0;
+ case WM_SIZE:if(a==SIZE_MINIMIZED){KillTimer(w,1);thermal_run(0);}else{resize(w);SetTimer(w,1,1000,nullptr);}return 0;
  case WM_TIMER:{
-  sample();paint();InvalidateRect(w,nullptr,FALSE);
+  if(IsIconic(w))return 0;if(thermal)thermal_run(1);sample();if(zone_refresh()!=zones)resize(w);else paint();InvalidateRect(w,nullptr,FALSE);
   static int ticks;
   if(test&&++ticks==12){
    FILE*f=nullptr;_wfopen_s(&f,L"medidas.txt",L"w, ccs=UTF-8");
@@ -237,20 +251,21 @@ case WM_NCCALCSIZE:return 0;
   HMENU root=LoadMenuW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(102));
   if(!root)return 0;
   HMENU menu=GetSubMenu(root,0),sub=GetSubMenu(menu,0);
-  bool zoom=IsZoomed(w)!=FALSE;
+  CheckMenuItem(menu,201,MF_BYCOMMAND|(thermal?MF_CHECKED:MF_UNCHECKED));bool zoom=IsZoomed(w)!=FALSE;
   for(int i=0;i<4;i++)EnableMenuItem(sub,i,MF_BYPOSITION|((i==0)==zoom?MF_ENABLED:MF_GRAYED));
   POINT pt{(short)LOWORD(b),(short)HIWORD(b)};
   if(m==WM_CONTEXTMENU&&b==-1){pt={12,12};ClientToScreen(w,&pt);}
   UINT cmd=TrackPopupMenu(menu,TPM_RIGHTBUTTON|TPM_RETURNCMD|TPM_NONOTIFY,pt.x,pt.y,0,w,nullptr);
   DestroyMenu(root);
-  if(cmd)PostMessageW(w,WM_SYSCOMMAND,cmd,0);
+  if(cmd)PostMessageW(w,cmd==201?WM_COMMAND:WM_SYSCOMMAND,cmd,0);
   return 0;}
+ case WM_COMMAND:if(LOWORD(a)==201){thermal=!thermal;thermal_run(thermal&&!IsIconic(w));resize(w);InvalidateRect(w,nullptr,FALSE);return 0;}break;
  case WM_KEYDOWN:if(a==VK_ESCAPE)DestroyWindow(w);return 0;
- case WM_DESTROY:PostQuitMessage(0);return 0;
+ case WM_DESTROY:thermal_run(0);PostQuitMessage(0);return 0;
  }return DefWindowProc(w,m,a,b);
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int){
- SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);int dpi=GetDpiForSystem();test=!wcscmp(args,L"/teste");detect();sample();
+ SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);int dpi=GetDpiForSystem();test=!wcscmp(args,L"/teste");detect();for(int i=0;i<countRows;i++)thermal_map(i,rows[i].disk?1:i>=graphics?2:0,rows[i].diskId,rows[i].gpu);sample();
  WNDCLASS wc{};wc.style=CS_DBLCLKS|CS_HREDRAW|CS_VREDRAW;wc.lpfnWndProc=window;wc.hInstance=instance;wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(101));wc.lpszClassName=L"Sa's Pulse";wc.hCursor=LoadCursor(nullptr,IDC_ARROW);RegisterClass(&wc);
  RECT area;SystemParametersInfo(SPI_GETWORKAREA,0,&area,0);
  HWND w=CreateWindowEx(WS_EX_APPWINDOW,L"Sa's Pulse",L"Sa's Pulse",WS_OVERLAPPEDWINDOW,area.right-MulDiv(220,dpi,96),area.top+MulDiv(20,dpi,96),MulDiv(200,dpi,96),MulDiv(350,dpi,96),nullptr,nullptr,instance,nullptr);
@@ -264,6 +279,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int){
  for(int i=2;i<network;i++)CloseHandle(rows[i].disk);
  return 0;
 }
+
+
 
 
 

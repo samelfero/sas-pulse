@@ -1,7 +1,7 @@
 101 ICON "pulse.ico"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,1,0,0
+PRODUCTVERSION 1,1,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -11,8 +11,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "Sa's Pulse\0"
    VALUE "ProductName", "Sa's Pulse\0"
-   VALUE "ProductVersion", "1.0.0\0"
-   VALUE "FileVersion", "1.0.0\0"
+   VALUE "ProductVersion", "1.1.0\0"
+   VALUE "FileVersion", "1.1.0\0"
   END
  END
  BLOCK "VarFileInfo"
@@ -33,8 +33,10 @@ BEGIN
    MENUITEM "Redi&mensionar", 61440
    MENUITEM "Ma&ximizar", 61488
   END
+  MENUITEM "&Temperatura", 201
   MENUITEM "Mi&nimizar", 61472
   MENUITEM SEPARATOR
   MENUITEM "&Fechar\tAlt+F4", 61536
  END
 END
+

@@ -16,7 +16,28 @@ fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         bottom,
     }
 }
+extern "C" {
+    fn thermal_map(i: u32, kind: i32, disk: u32, gpu: LUID);
+    fn thermal_run(on: i32);
+    fn zone_refresh() -> i32;
+    fn chart_side(width: i32, height: i32, rows: i32, zones: i32) -> i32;
+    fn draw_reading(
+        dc: HDC,
+        x: i32,
+        y: i32,
+        right: i32,
+        height: i32,
+        text: *const u16,
+        len: i32,
+        degrees: *const u16,
+    );
+    fn draw_zones(dc: HDC, top: i32, width: i32, height: i32, side: i32, font: HFONT);
+    fn thermal_value(i: u32) -> i32;
+}
 struct Panel {
+    thermal: bool,
+    zones: i32,
+    temps: [i32; 40],
     side: i32,
     model: Model,
     dc: HDC,
@@ -67,8 +88,8 @@ impl Panel {
         SetDCBrushColor(dc, 0x191919);
         FillRect(dc, &rc, GetStockObject(DC_BRUSH));
         let font = |s| CreateFontW(s, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w!("Segoe UI"));
-        self.side =
-            ((rc.right - 10) / 4).min((rc.bottom - 10) * 10 / (11 * self.model.len as i32 - 1));
+        self.zones = zone_refresh();
+        self.side = chart_side(rc.right, rc.bottom, self.model.len as i32, self.zones);
         let unit = ((self.side + 2) / 5).max(1);
         self.large = font(-(self.side * 4 + 7) / 15);
         self.small = font(-unit);
@@ -152,9 +173,32 @@ impl Panel {
                 label(dc, x, top, width, sh, &r.sub, self.small);
                 top += sh;
             }
-            label(dc, x, top, width, sh, &r.value, self.small);
+            if self.thermal && self.temps[i] > 0 {
+                let mut value: Text = zeroed();
+                put!(value, "{}°C", self.temps[i]);
+                SelectObject(dc, self.small);
+                draw_reading(
+                    dc,
+                    x,
+                    top,
+                    width - 5,
+                    sh,
+                    r.value.0.as_ptr(),
+                    r.value.1 as i32,
+                    value.0.as_ptr(),
+                );
+            } else {
+                label(dc, x, top, width, sh, &r.value, self.small);
+            }
             if !first {
                 InvalidateRect(w, &row, 0);
+            }
+        }
+        if self.thermal && self.zones > 0 {
+            let top = 5 + self.model.len as i32 * (gw + gw / 10);
+            draw_zones(dc, top, width, self.height, gw, self.small);
+            if !first {
+                InvalidateRect(w, &rect(5, top, width - 5, self.height - 5), 0);
             }
         }
     }
@@ -260,6 +304,8 @@ unsafe extern "system" fn window(w: HWND, m: u32, a: usize, b: isize) -> isize {
         WM_SIZE => {
             if a == SIZE_MINIMIZED as usize {
                 KillTimer(w, 1);
+                thermal_run(0);
+                (*ptr).temps = [0; 40];
                 (*ptr).model.last = 0;
             } else {
                 (*ptr).resize(w);
@@ -271,7 +317,22 @@ unsafe extern "system" fn window(w: HWND, m: u32, a: usize, b: isize) -> isize {
                 return 0;
             }
             (*ptr).model.sample();
-            (*ptr).draw(w, false);
+            if (*ptr).thermal {
+                thermal_run(1);
+                let panel = &mut *ptr;
+                for i in 0..panel.model.len {
+                    let t = thermal_value(i as u32);
+                    if t != panel.temps[i] {
+                        panel.temps[i] = t;
+                        panel.model.rows[i].dirty = true;
+                    }
+                }
+            }
+            if (*ptr).thermal && zone_refresh() != (*ptr).zones {
+                (*ptr).resize(w);
+            } else {
+                (*ptr).draw(w, false);
+            }
             if (*ptr).remaining > 0 {
                 let mut info = [0u16; 2048];
                 let mut pos = 0;
@@ -360,6 +421,16 @@ unsafe extern "system" fn window(w: HWND, m: u32, a: usize, b: isize) -> isize {
                 return 0;
             }
             let menu = GetSubMenu(root, 0);
+            CheckMenuItem(
+                menu,
+                201,
+                MF_BYCOMMAND
+                    | if (*ptr).thermal {
+                        MF_CHECKED
+                    } else {
+                        MF_UNCHECKED
+                    },
+            );
             let sub = GetSubMenu(menu, 0);
             let zoom = IsZoomed(w) != 0;
             for i in 0..4 {
@@ -393,13 +464,32 @@ unsafe extern "system" fn window(w: HWND, m: u32, a: usize, b: isize) -> isize {
             );
             DestroyMenu(root);
             if cmd != 0 {
-                PostMessageW(w, WM_SYSCOMMAND, cmd as usize, 0);
+                PostMessageW(
+                    w,
+                    if cmd == 201 {
+                        WM_COMMAND
+                    } else {
+                        WM_SYSCOMMAND
+                    },
+                    cmd as usize,
+                    0,
+                );
             }
+        }
+        WM_COMMAND if a == 201 => {
+            (*ptr).thermal = !(*ptr).thermal;
+            (*ptr).temps = [0; 40];
+            thermal_run(((*ptr).thermal && IsIconic(w) == 0) as i32);
+            (*ptr).resize(w);
+            InvalidateRect(w, null(), 0);
         }
         WM_KEYDOWN if a == 27 => {
             DestroyWindow(w);
         }
-        WM_DESTROY => PostQuitMessage(0),
+        WM_DESTROY => {
+            thermal_run(0);
+            PostQuitMessage(0)
+        }
         _ => return DefWindowProcW(w, m, a, b),
     }
     0
@@ -414,6 +504,20 @@ pub unsafe extern "system" fn start() -> ! {
     let dpi = GetDpiForSystem();
     let mut p: Panel = zeroed();
     p.model.detect();
+    for (i, r) in p.model.rows[..p.model.len].iter().enumerate() {
+        thermal_map(
+            i as u32,
+            if !r.disk.is_null() {
+                1
+            } else if r.gpu.LowPart != 0 || r.gpu.HighPart != 0 {
+                2
+            } else {
+                0
+            },
+            r.id,
+            r.gpu,
+        );
+    }
     p.model.sample();
     let cmd = GetCommandLineW();
     let mut n = 0;
